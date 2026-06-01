@@ -1,0 +1,73 @@
+const express = require('express');
+const cors = require('cors');
+const puppeteer = require('puppeteer');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(cors());
+app.use(express.json());
+
+let browser = null;
+
+async function initBrowser() {
+  if (!browser) {
+    browser = await puppeteer.launch({
+      headless: true,
+      // CRITICAL FIX: Points directly to Render's built-in Docker Chrome path
+      executablePath: '/usr/bin/google-chrome', 
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-accelerated-2d-canvas',
+        '--no-first-run',
+        '--no-zygote',
+        '--single-process'
+      ]
+    });
+    console.log('Puppeteer browser launched successfully.');
+  }
+}
+
+app.get('/scrape', async (req, res) => {
+  const { url } = req.query;
+  if (!url) return res.status(400).json({ error: 'Missing url parameter' });
+
+  let page;
+  try {
+    await initBrowser();
+    page = await browser.newPage();
+    await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+    await page.setViewport({ width: 1280, height: 800 });
+    
+    console.log(`Navigating to: ${url}`);
+    await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 });
+
+    const pageTitle = await page.title();
+    const content = await page.content(); 
+
+    res.json({ success: true, title: pageTitle, data: content });
+  } catch (error) {
+    console.error('Scraping error:', error);
+    res.status(500).json({ success: false, error: error.message });
+  } finally {
+    if (page) await page.close();
+  }
+});
+
+app.get('/health', (req, res) => res.send('OK'));
+
+app.listen(PORT, async () => {
+  console.log(`Server running on port ${PORT}`);
+  try {
+    await initBrowser();
+  } catch (err) {
+    console.error('Failed to pre-launch browser:', err);
+  }
+});
+
+process.on('SIGTERM', async () => {
+  if (browser) await browser.close();
+  process.exit(0);
+});
